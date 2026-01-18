@@ -65,6 +65,7 @@ public class DeciderService {
     private final MetadataDAO metadataDAO;
     private final SystemTaskRegistry systemTaskRegistry;
     private final long taskPendingTimeThresholdMins;
+    private final java.util.function.Supplier<Long> timeSupplier;
 
     private final Map<String, TaskMapper> taskMappers;
 
@@ -76,7 +77,8 @@ public class DeciderService {
             SystemTaskRegistry systemTaskRegistry,
             @Qualifier("taskMappersByTaskType") Map<String, TaskMapper> taskMappers,
             @Value("${conductor.app.taskPendingTimeThreshold:60m}")
-                    Duration taskPendingTimeThreshold) {
+                    Duration taskPendingTimeThreshold,
+            java.util.function.Supplier<Long> timeSupplier) {
         this.idGenerator = idGenerator;
         this.metadataDAO = metadataDAO;
         this.parametersUtils = parametersUtils;
@@ -84,6 +86,25 @@ public class DeciderService {
         this.externalPayloadStorageUtils = externalPayloadStorageUtils;
         this.taskPendingTimeThresholdMins = taskPendingTimeThreshold.toMinutes();
         this.systemTaskRegistry = systemTaskRegistry;
+        this.timeSupplier = timeSupplier;
+    }
+
+    /**
+     * Backward-compatible constructor that uses System.currentTimeMillis() as the time supplier.
+     * This constructor is used by Spring when no explicit time supplier is provided.
+     */
+    public DeciderService(
+            IDGenerator idGenerator,
+            ParametersUtils parametersUtils,
+            MetadataDAO metadataDAO,
+            ExternalPayloadStorageUtils externalPayloadStorageUtils,
+            SystemTaskRegistry systemTaskRegistry,
+            @Qualifier("taskMappersByTaskType") Map<String, TaskMapper> taskMappers,
+            @Value("${conductor.app.taskPendingTimeThreshold:60m}")
+                    Duration taskPendingTimeThreshold) {
+        this(idGenerator, parametersUtils, metadataDAO, externalPayloadStorageUtils,
+             systemTaskRegistry, taskMappers, taskPendingTimeThreshold,
+             System::currentTimeMillis);
     }
 
     public DeciderOutcome decide(WorkflowModel workflow) throws TerminateWorkflowException {
@@ -661,7 +682,7 @@ public class DeciderService {
         }
 
         long timeout = 1000L * workflowDef.getTimeoutSeconds();
-        long now = System.currentTimeMillis();
+        long now = timeSupplier.get();
         long elapsedTime =
                 workflow.getLastRetriedTime() > 0
                         ? now - workflow.getLastRetriedTime()
@@ -710,7 +731,7 @@ public class DeciderService {
         }
 
         long timeout = 1000L * taskDef.getTimeoutSeconds();
-        long now = System.currentTimeMillis();
+        long now = timeSupplier.get();
         long elapsedTime =
                 now - (task.getStartTime() + ((long) task.getStartDelayInSeconds() * 1000L));
 
@@ -746,7 +767,7 @@ public class DeciderService {
 
         final long pollTimeout = 1000L * taskDef.getPollTimeoutSeconds();
         final long adjustedPollTimeout = pollTimeout + task.getCallbackAfterSeconds() * 1000L;
-        final long now = System.currentTimeMillis();
+        final long now = timeSupplier.get();
         final long pollElapsedTime =
                 now - (task.getScheduledTime() + ((long) task.getStartDelayInSeconds() * 1000L));
 
@@ -796,7 +817,7 @@ public class DeciderService {
         }
 
         // calculate pendingTime
-        long now = System.currentTimeMillis();
+        long now = timeSupplier.get();
         long callbackTime = 1000L * task.getCallbackAfterSeconds();
         long referenceTime =
                 task.getUpdateTime() > 0 ? task.getUpdateTime() : task.getScheduledTime();
